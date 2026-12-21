@@ -46,7 +46,7 @@ final class Keyboard {
 }
 
 extension CGEventSource {
-    /// Permit physical input immediately after synthetic keys and pointer correction.
+    /// Permit physical input immediately after synthetic arrow keys.
     static func forThumbstick() -> CGEventSource? {
         guard let source = CGEventSource(stateID: .combinedSessionState) else { return nil }
         let permit: CGEventFilterMask = [.permitLocalMouseEvents, .permitLocalKeyboardEvents,

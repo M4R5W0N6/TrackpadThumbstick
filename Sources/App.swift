@@ -5,6 +5,7 @@ import OSLog
 @main
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     static func main() {
+        if CommandLine.arguments.contains(PointerGuard.argument) { PointerGuard.watch() }
         let application = NSApplication.shared
         let delegate = App()
         application.delegate = delegate
@@ -23,7 +24,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let power = NSMenuItem(title: "Enable Thumbstick", action: #selector(toggle), keyEquivalent: "")
     private var retry: Timer?
     private let log = Logger(subsystem: "com.m4r5w0n6.TrackpadThumbstick", category: "Input")
+    private var authorized: Bool {
+        // Only Arrow Keys needs permission to send events to other apps.
+        (mode == .controller && CGPreflightListenEventAccess()) || CGPreflightPostEventAccess()
+    }
+
     private var paneName: String {
+        if mode == .controller { return "Input Monitoring" }
         if #available(macOS 27.3, *) { return "System & App Protection Override" }
         if #available(macOS 27, *) { return "Device Control and Data Access" }
         return "Accessibility"
@@ -46,7 +53,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         power.target = self
         menu.addItem(power)
         access.target = self
-        access.toolTip = "Privacy & Security → " + paneName
         menu.addItem(access)
         menu.addItem(.separator())
         if #available(macOS 14, *) {
@@ -90,13 +96,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func refresh() {
         item.button?.image = joystickIcon(enabled: enabled)
         let waiting = retry != nil
-        let authorized = CGPreflightPostEventAccess()
+        access.toolTip = "Privacy & Security → " + paneName
         let detail = waiting ? "Waiting for permission" : (enabled ? "On in all apps" : "Off")
         item.button?.toolTip = "TrackpadThumbstick · " + detail
         power.title = waiting ? "Cancel Activation" : "Enable Thumbstick"
         power.state = waiting ? .mixed : (enabled ? .on : .off)
         if #available(macOS 14.4, *) {
-            power.subtitle = (!authorized && !waiting) ? "Permission required" : detail
+            power.subtitle = (!authorized && !waiting) ? (mode == .controller ? "Needs Input Monitoring" : "Needs permission to send arrows") : detail
             access.subtitle = paneName
         }
         for (value, choice) in outputs { choice.state = value == mode ? .on : .off }
@@ -119,8 +125,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func enable() {
         guard !enabled else { return }
+        if mode == .controller && !Controller.available {
+            show("Controller unavailable", "Install OpenJoystickDriver in Applications or choose Arrow Keys.")
+            return
+        }
         // Per-app Accessibility trust is not a test of Quartz event access.
-        guard CGPreflightPostEventAccess() else {
+        guard authorized else {
             log.info("Activation waiting for event access")
             waitForAccess()
             requestAccess()
@@ -143,7 +153,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let deadline = Date().addingTimeInterval(120)
         retry = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
             guard let self else { timer.invalidate(); return }
-            if CGPreflightPostEventAccess() {
+            if self.authorized {
                 self.enable()
             } else if Date() >= deadline {
                 self.cancelRetry()
@@ -191,8 +201,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Request the event permission so macOS can list the app. A previously
         // denied or dismissed prompt may never appear again. Always open Settings.
         DispatchQueue.main.async { [self] in
-            if !CGPreflightPostEventAccess() { _ = CGRequestPostEventAccess() }
-            let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+            if !authorized {
+                if mode == .controller { _ = CGRequestListenEventAccess() }
+                else { _ = CGRequestPostEventAccess() }
+            }
+            let pane = mode == .controller ? "Privacy_ListenEvent" : "Privacy_Accessibility"
+            let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane)!
             if NSWorkspace.shared.open(url) {
                 log.info("Opened input permission settings")
             } else {

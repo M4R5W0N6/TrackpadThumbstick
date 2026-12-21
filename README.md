@@ -6,6 +6,13 @@ Turn a Mac trackpad into a floating left thumbstick or eight-way arrow keys. Tou
 
 The joystick in the menu bar is outlined when off and filled when on. The setting applies across apps. TrackpadThumbstick starts off by default and remembers the last output you chose.
 
+## Before you grant access
+
+Choose an output before enabling the stick. The app listens for trackpad gestures while enabled. It does not subscribe to keyboard events, read your photo library, record your screen, or send input data over the network.
+
+- **Controller** uses [Input Monitoring](https://support.apple.com/guide/mac-help/mchl4cedafb6/mac) to receive touch gestures in the background. OpenJoystickDriver handles the virtual controller and has its own setup.
+- **Arrow Keys** sends keys to the active app. macOS 27.3 may show a [System & App Protection Override warning](https://support.apple.com/en-us/149699). This permission can grant much broader control than the app uses. Review the scope before granting it. A limited grant may prevent global key output.
+
 ## Build and run
 
 Use macOS 13 or newer and a recent Swift compiler from Xcode or the Command Line Tools.
@@ -23,8 +30,8 @@ To install only for your account, use `make install INSTALL_DIR="$HOME/Applicati
 ## Getting started
 
 1. Connect a mouse, click the menu bar joystick, and choose **Arrow Keys** or **Controller**.
-2. Select **Enable Thumbstick**. If macOS needs permission, the app opens **System Settings → Privacy & Security**. The pane is called **System & App Protection Override** on macOS 27.3, **Device Control and Data Access** on 27.0–27.2, and **Accessibility** on older versions.
-3. If TrackpadThumbstick is missing from the list, click **+** and choose **TrackpadThumbstick** under **Recently Requested**, or use **Choose App…** to select it from Applications. Review the [scope of the permission](https://support.apple.com/en-us/149699) before approving. The app uses a global event filter to suppress trackpad motion and posts synthetic arrow keys. A limited per-app grant may not permit these operations.
+2. Select **Enable Thumbstick**. If macOS needs permission, the app opens **System Settings → Privacy & Security**. For Controller, look for **Input Monitoring**. For Arrow Keys, look for **System & App Protection Override** on macOS 27.3, **Device Control and Data Access** on 27.0–27.2, or **Accessibility** on older versions.
+3. If TrackpadThumbstick is missing, click **+** and select it under **Recently Requested** or from Applications.
 4. The app waits up to two minutes for the grant. **Cancel Activation** stops waiting. If nothing changes after approval, quit and reopen the app, then select **Enable Thumbstick** again. **Open Permission Settings…** opens the pane even if macOS suppresses a repeated prompt.
 
 Choose **Launch at Login** to make the menu available after signing in. To request activation explicitly when the app is closed, run `open -a TrackpadThumbstick --args --enable`.
@@ -38,10 +45,11 @@ The central 0.15 inches are neutral. Controller output scales smoothly up to ful
 
 ## Compatibility
 
-- A conventional USB or wireless mouse is recommended. macOS can classify other touch-sensitive pointing devices as trackpads.
+- Use a separate USB or wireless mouse. While enabled, the app temporarily reduces pointer motion on Apple trackpads at the device level. It leaves mouse movement and acceleration to macOS and utilities such as LinearMouse. Only pointer movement is suppressed. Clicks and multi-finger gestures can still reach macOS.
+- This uses an undocumented macOS HID interface. The app checks that the trackpad accepted the change and declines to replace a custom trackpad curve from another utility. If macOS changes the interface, activation may fail.
+- A second process waits for the menu app to disable the stick or exit, then clears the temporary curve. This also works if the menu app crashes. If both processes are forcibly terminated together, enable and disable the stick again or restart the Mac to restore pointing.
 - Some games require selecting the virtual controller or enabling gamepad input. Quitting disconnects the stick's virtual controller. OpenJoystickDriver manages its own service separately.
-- TrackpadThumbstick runs locally. Its event tap listens for touch and pointer motion. It does not subscribe to keyboard input or store touch positions on disk.
 
 ## Development
 
-`make` builds the app in `build/`. `make test` checks the radial mapping, direction boundaries, and key repeat lifecycle. `make icon` regenerates the app icon from Swift source.
+`make` builds the app in `build/`. `make test` checks radial mapping, direction boundaries, trackpad selection, cleanup decisions, and key repeat without changing device settings. `make icon` regenerates the app icon from Swift source.

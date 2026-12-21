@@ -26,17 +26,25 @@ struct StickTests {
             }
         }
 
-        // Suppression also covers pre-contact motion, a stale event location
-        // and final motion after lift. The last physical mouse position wins.
-        let start = CGPoint(x: 125, y: 240)
-        var cursor = PointerAnchor(position: start)
-        precondition(cursor.correction(subtype: 3, location: start) == start)
-        for i in 0..<1000 {
-            let mouse = CGPoint(x: i, y: -i)
-            precondition(cursor.correction(subtype: 0, location: mouse) == nil)
-            precondition(cursor.correction(subtype: 3, location: .zero) == mouse)
-            precondition(cursor.correction(subtype: 3, location: mouse) == mouse)
+        // Only change the trackpad driver. Keep other tools' custom curves on
+        // both enable and cleanup. These fixtures never write to a real device.
+        typealias Pointer = TrackpadPointer
+        func record(_ type: String) -> Pointer.Record {
+            ["ServiceFilterDebug": [["plugin": ["Class": "IOHIDPointerScrollFilter",
+                                               "HIDPointerAccelerationType": type]]]]
         }
+        precondition(Pointer.filter(record("HIDMouseAcceleration")) == nil)
+        precondition(Pointer.filter(record("HIDTrackpadAcceleration")) != nil)
+        let plain: Pointer.Record = ["Property": [:] as Pointer.Record]
+        let ours: Pointer.Record = ["Property": [Pointer.key: Pointer.muted]]
+        let custom: Pointer.Record = ["Property": [Pointer.key: [["HIDAccelGainLinear": 42]]]]
+        precondition(Pointer.decision(for: plain, enabling: true) == .change)
+        precondition(Pointer.decision(for: plain, enabling: false) == .skip)
+        precondition(Pointer.decision(for: ours, enabling: false) == .change)
+        precondition(Pointer.decision(for: custom, enabling: false) == .skip)
+        precondition(Pointer.decision(for: custom, enabling: true) == .conflict)
+        precondition(Pointer.decision(for: [:], enabling: true) == .conflict)
+
         for degrees in [22.4, 22.6, 67.4, 67.6] {
             let angle = degrees * .pi / 180
             let expected: Set<Arrow> = degrees < 22.5 ? [.right] : (degrees > 67.5 ? [.up] : [.right, .up])
@@ -61,6 +69,6 @@ struct StickTests {
         let count = changes.count
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.06))
         precondition(changes.count == count)
-        print("Passed output preferences, dead zone, eight directions, analog range, cursor isolation, repeat and release.")
+        print("Passed output preferences, dead zone, eight directions, analog range, trackpad selection and cleanup, repeat and release.")
     }
 }

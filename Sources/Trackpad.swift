@@ -1,17 +1,5 @@
 import AppKit
 
-/// Track cursor position independently of contact lifetime. macOS can deliver
-/// touch-generated mouse motion before the first or after the last touch frame.
-struct PointerAnchor {
-    private(set) var position: CGPoint
-
-    mutating func correction(subtype: Int64, location: CGPoint) -> CGPoint? {
-        if subtype == 3 { return position } // NSEvent.EventSubtype.touch
-        position = location
-        return nil
-    }
-}
-
 final class Trackpad {
     var onMove: ((CGPoint) -> Void)?
     var onReset: (() -> Void)?
@@ -20,30 +8,28 @@ final class Trackpad {
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var origin: (identity: NSObjectProtocol, point: CGPoint)?
-    private var pointer = PointerAnchor(position: .zero)
+    private let pointer = PointerGuard()
     private static let gesture = UInt32(NSEvent.EventType.gesture.rawValue)
 
     func start() throws {
         guard tap == nil else { return }
-        let motion: [CGEventType] = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
-        let mask = motion.reduce(CGEventMask(1) << Self.gesture) { $0 | (1 << $1.rawValue) }
+        let mask = CGEventMask(1) << Self.gesture
         let callback: CGEventTapCallBack = { _, type, event, context in
             guard let context else { return Unmanaged.passUnretained(event) }
             let pad = Unmanaged<Trackpad>.fromOpaque(context).takeUnretainedValue()
-            return pad.consume(type, event) ? nil : Unmanaged.passUnretained(event)
+            pad.consume(type, event)
+            return Unmanaged.passUnretained(event)
         }
         guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
-                                           options: .defaultTap, eventsOfInterest: mask, callback: callback,
+                                           options: .listenOnly, eventsOfInterest: mask, callback: callback,
                                            userInfo: Unmanaged.passUnretained(self).toOpaque()),
-              let loopSource = CFMachPortCreateRunLoopSource(nil, port, 0),
-              let currentPosition = CGEvent(source: nil)?.location else {
+              let loopSource = CFMachPortCreateRunLoopSource(nil, port, 0) else {
             throw NSError(domain: "Trackpad", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "Use Open Permission Settings to check TrackpadThumbstick. If it is already allowed, quit and reopen it, then retry."
             ])
         }
         tap = port
         source = loopSource
-        pointer = PointerAnchor(position: currentPosition)
         CFRunLoopAddSource(CFRunLoopGetMain(), loopSource, .commonModes)
         CGEvent.tapEnable(tap: port, enable: true)
         guard CGEvent.tapIsEnabled(tap: port) else {
@@ -51,6 +37,11 @@ final class Trackpad {
             throw NSError(domain: "Trackpad", code: 2, userInfo: [
                 NSLocalizedDescriptionKey: "macOS did not enable the trackpad filter. Check Permission Settings and reopen TrackpadThumbstick."
             ])
+        }
+        pointer.onFailure = onFailure
+        do { try pointer.start() } catch {
+            stop()
+            throw error
         }
     }
 
@@ -63,9 +54,10 @@ final class Trackpad {
         source = nil
         tap = nil
         reset()
+        pointer.stop()
     }
 
-    private func consume(_ type: CGEventType, _ event: CGEvent) -> Bool {
+    private func consume(_ type: CGEventType, _ event: CGEvent) {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             reset()
             if let tap {
@@ -74,23 +66,9 @@ final class Trackpad {
                     onFailure?("Could not resume trackpad input.")
                 }
             }
-            return false
-        }
-        if type.rawValue == Self.gesture {
+        } else if type.rawValue == Self.gesture {
             readTouches(event)
-            return false
         }
-
-        let subtype = event.getIntegerValueField(.mouseEventSubtype)
-        guard let anchor = pointer.correction(subtype: subtype, location: event.location) else {
-            return false // Keep LinearMouse's location and deltas untouched.
-        }
-        // The event location can still be the pre-motion position. Always
-        // restore the actual cursor, even if the event appears not to have moved.
-        let combined = CGEventSource.forThumbstick()
-        let result = withExtendedLifetime(combined) { CGWarpMouseCursorPosition(anchor) }
-        if result != .success { onFailure?("macOS could not restore the pointer position.") }
-        return true
     }
 
     private func readTouches(_ event: CGEvent) {

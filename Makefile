@@ -19,7 +19,7 @@ $(BINARY): Sources/*.swift Resources/Info.plist Resources/AppIcon.icns Makefile
 
 test:
 	mkdir -p build
-	swiftc $(SWIFTFLAGS) -warnings-as-errors Sources/Stick.swift Sources/Keyboard.swift Sources/Trackpad.swift Tests/*.swift -o build/tests
+	swiftc $(SWIFTFLAGS) -warnings-as-errors Sources/Stick.swift Sources/Keyboard.swift Sources/Trackpad.swift Sources/Pointer.swift Tests/*.swift -o build/tests
 	build/tests
 
 install: all
