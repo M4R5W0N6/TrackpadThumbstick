@@ -25,7 +25,7 @@ make install
 open -a TrackpadThumbstick
 ```
 
-To install only for your account, use `make install INSTALL_DIR="$HOME/Applications"`. Quit an existing copy before updating it. The build uses local ad hoc signing. After rebuilding, macOS may ask you to grant access again.
+To install only for your account, use `make install INSTALL_DIR="$HOME/Applications"`. Quit an existing copy before updating it. The build uses local ad hoc signing. After rebuilding, macOS may ask you to grant access again. If the entry looks enabled but the new build still waits for permission, remove the old entry with **−**, add the installed copy with **+**, then reopen the app.
 
 ## Getting started
 
