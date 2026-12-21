@@ -1,6 +1,6 @@
 import AppKit
-import ApplicationServices
 import ServiceManagement
+import OSLog
 
 @main
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -20,11 +20,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let menu = NSMenu()
-    private let power = NSSwitch()
-    private let status = NSTextField(labelWithString: "")
+    private let power = NSMenuItem(title: "Enable Thumbstick", action: #selector(toggle), keyEquivalent: "")
+    private var retry: Timer?
+    private let log = Logger(subsystem: "com.m4r5w0n6.TrackpadThumbstick", category: "Input")
+    private var paneName: String {
+        if #available(macOS 27.3, *) { return "System & App Protection Override" }
+        if #available(macOS 27, *) { return "Device Control and Data Access" }
+        return "Accessibility"
+    }
     private var outputs = [OutputMode: NSMenuItem]()
     private let login = NSMenuItem(title: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
-    private let access = NSMenuItem(title: "Allow Accessibility Access…", action: #selector(requestAccess), keyEquivalent: "")
+    private let access = NSMenuItem(title: "Open Permission Settings…", action: #selector(requestAccess), keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         pad.onMove = { [weak self] offset in self?.move(offset) }
@@ -34,9 +40,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.delegate = self
         menu.autoenablesItems = false
-        menu.addItem(header())
-        if #available(macOS 27, *) { access.title = "Allow Device Control…" }
+        if #available(macOS 14, *) {
+            menu.addItem(.sectionHeader(title: "TrackpadThumbstick"))
+        }
+        power.target = self
+        menu.addItem(power)
         access.target = self
+        access.toolTip = "Privacy & Security → " + paneName
         menu.addItem(access)
         menu.addItem(.separator())
         if #available(macOS 14, *) {
@@ -67,27 +77,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
             NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(suspend), name: name, object: nil)
         }
-    }
-
-    private func header() -> NSMenuItem {
-        let row = NSMenuItem()
-        let view = NSView(frame: NSRect(x: 0, y: 0, width: 254, height: 56))
-        let title = NSTextField(labelWithString: "TrackpadThumbstick")
-        title.font = .systemFont(ofSize: 13, weight: .semibold)
-        title.frame = NSRect(x: 14, y: 28, width: 180, height: 18)
-        status.font = .systemFont(ofSize: 11)
-        status.textColor = .secondaryLabelColor
-        status.frame = NSRect(x: 14, y: 10, width: 180, height: 16)
-        power.setAccessibilityLabel("Enable thumbstick")
-        power.target = self
-        power.action = #selector(toggle)
-        power.sizeToFit()
-        power.setFrameOrigin(NSPoint(x: view.frame.width - power.frame.width - 14,
-                                     y: (view.frame.height - power.frame.height) / 2))
-        power.autoresizingMask = .minXMargin
-        for control in [title, status, power] { view.addSubview(control) }
-        row.view = view
-        return row
+        if CommandLine.arguments.contains("--enable") {
+            DispatchQueue.main.async { self.enable() }
+        }
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -97,17 +89,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func refresh() {
         item.button?.image = joystickIcon(enabled: enabled)
-        item.button?.toolTip = "TrackpadThumbstick · " + (enabled ? mode.label : "Off")
-        power.state = enabled ? .on : .off
-        status.stringValue = enabled ? "On in all apps" : "Off"
+        let waiting = retry != nil
+        let authorized = CGPreflightPostEventAccess()
+        let detail = waiting ? "Waiting for permission" : (enabled ? "On in all apps" : "Off")
+        item.button?.toolTip = "TrackpadThumbstick · " + detail
+        power.title = waiting ? "Cancel Activation" : "Enable Thumbstick"
+        power.state = waiting ? .mixed : (enabled ? .on : .off)
+        if #available(macOS 14.4, *) {
+            power.subtitle = (!authorized && !waiting) ? "Permission required" : detail
+            access.subtitle = paneName
+        }
         for (value, choice) in outputs { choice.state = value == mode ? .on : .off }
-        access.isHidden = AXIsProcessTrusted()
+        access.isHidden = enabled
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
     }
 
     @objc private func toggle() {
-        menu.cancelTracking()
-        if enabled { disable() } else { enable() }
+        if enabled || retry != nil { disable() } else { enable() }
     }
 
     @objc private func chooseOutput(_ sender: NSMenuItem) {
@@ -120,19 +118,45 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func enable() {
-        guard AXIsProcessTrusted() else {
-            refresh()
+        guard !enabled else { return }
+        // Per-app Accessibility trust is not a test of Quartz event access.
+        guard CGPreflightPostEventAccess() else {
+            log.info("Activation waiting for event access")
+            waitForAccess()
             requestAccess()
             return
         }
+        cancelRetry()
         do {
-            if mode == .controller { try controller.start() }
             try pad.start()
+            if mode == .controller { try controller.start() }
             enabled = true
             refresh()
+            log.info("Global thumbstick enabled")
         } catch {
             failed(error.localizedDescription)
         }
+    }
+
+    private func waitForAccess() {
+        cancelRetry()
+        let deadline = Date().addingTimeInterval(120)
+        retry = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            if CGPreflightPostEventAccess() {
+                self.enable()
+            } else if Date() >= deadline {
+                self.cancelRetry()
+                self.refresh()
+                self.log.info("Event access not granted, activation cancelled")
+            }
+        }
+        refresh()
+    }
+
+    private func cancelRetry() {
+        retry?.invalidate()
+        retry = nil
     }
 
     private func move(_ offset: CGPoint) {
@@ -152,6 +176,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func disable() {
+        cancelRetry()
         enabled = false
         pad.stop()
         neutral()
@@ -163,8 +188,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationWillTerminate(_ notification: Notification) { disable() }
 
     @objc private func requestAccess() {
-        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+        // Request the event permission so macOS can list the app. A previously
+        // denied or dismissed prompt may never appear again. Always open Settings.
+        DispatchQueue.main.async { [self] in
+            if !CGPreflightPostEventAccess() { _ = CGRequestPostEventAccess() }
+            let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+            if NSWorkspace.shared.open(url) {
+                log.info("Opened input permission settings")
+            } else {
+                show("Open System Settings", "Under Privacy & Security → \(paneName), add TrackpadThumbstick from Applications, then turn it on.")
+            }
+        }
     }
 
     @objc private func toggleLogin() {
@@ -182,6 +216,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func failed(_ message: String) {
+        log.error("Could not use thumbstick: \(message, privacy: .public)")
         disable()
         show("Thumbstick turned off", message)
     }
@@ -191,6 +226,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let alert = NSAlert()
             alert.messageText = title
             alert.informativeText = detail
+            NSApp.activate(ignoringOtherApps: true)
             alert.runModal()
         }
     }

@@ -4,7 +4,7 @@
 
 Turn a Mac trackpad into a floating left thumbstick or eight-way arrow keys. Touch anywhere to set the center, slide to move, and lift to stop. Keep a separate mouse for pointing and dragging.
 
-The joystick in the menu bar is outlined when off and filled when on. The switch applies across apps. TrackpadThumbstick always launches off and remembers the last output you chose.
+The joystick in the menu bar is outlined when off and filled when on. The setting applies across apps. TrackpadThumbstick starts off by default and remembers the last output you chose.
 
 ## Build and run
 
@@ -22,9 +22,12 @@ To install only for your account, use `make install INSTALL_DIR="$HOME/Applicati
 
 ## Getting started
 
-1. Connect a mouse and click the joystick in the menu bar.
-2. Allow TrackpadThumbstick in **System Settings → Privacy & Security → Device Control and Data Access** (called **Accessibility** on earlier macOS versions). The app uses this access to filter trackpad motion and post arrow keys.
-3. Choose an output and switch on TrackpadThumbstick. Use **Launch at Login** if you'd like the menu available after signing in.
+1. Connect a mouse, click the menu bar joystick, and choose **Arrow Keys** or **Controller**.
+2. Select **Enable Thumbstick**. If macOS needs permission, the app opens **System Settings → Privacy & Security**. The pane is called **System & App Protection Override** on macOS 27.3, **Device Control and Data Access** on 27.0–27.2, and **Accessibility** on older versions.
+3. If TrackpadThumbstick is missing from the list, click **+** and choose **TrackpadThumbstick** under **Recently Requested**, or use **Choose App…** to select it from Applications. Review the [scope of the permission](https://support.apple.com/en-us/149699) before approving. The app uses a global event filter to suppress trackpad motion and posts synthetic arrow keys. A limited per-app grant may not permit these operations.
+4. The app waits up to two minutes for the grant. **Cancel Activation** stops waiting. If nothing changes after approval, quit and reopen the app, then select **Enable Thumbstick** again. **Open Permission Settings…** opens the pane even if macOS suppresses a repeated prompt.
+
+Choose **Launch at Login** to make the menu available after signing in. To request activation explicitly when the app is closed, run `open -a TrackpadThumbstick --args --enable`.
 
 | Output | Behavior |
 | --- | --- |

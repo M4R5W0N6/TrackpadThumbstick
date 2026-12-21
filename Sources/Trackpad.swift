@@ -38,7 +38,7 @@ final class Trackpad {
               let loopSource = CFMachPortCreateRunLoopSource(nil, port, 0),
               let currentPosition = CGEvent(source: nil)?.location else {
             throw NSError(domain: "Trackpad", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "Check Accessibility and Input Monitoring in Privacy & Security, then try again."
+                NSLocalizedDescriptionKey: "Use Open Permission Settings to check TrackpadThumbstick. If it is already allowed, quit and reopen it, then retry."
             ])
         }
         tap = port
@@ -46,6 +46,12 @@ final class Trackpad {
         pointer = PointerAnchor(position: currentPosition)
         CFRunLoopAddSource(CFRunLoopGetMain(), loopSource, .commonModes)
         CGEvent.tapEnable(tap: port, enable: true)
+        guard CGEvent.tapIsEnabled(tap: port) else {
+            stop()
+            throw NSError(domain: "Trackpad", code: 2, userInfo: [
+                NSLocalizedDescriptionKey: "macOS did not enable the trackpad filter. Check Permission Settings and reopen TrackpadThumbstick."
+            ])
+        }
     }
 
     func stop() {
